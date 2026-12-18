@@ -5,7 +5,7 @@ Ingestão das Ameaças DRP (findings) da API Tempest Resonant / Prospero Suite n
 - **Autor:** Carlos Quintas · SOC | CSIRT | SIEM Tech Leader · LinkedIn @carlosfpquintas
 - **Componentes:** Python 3.6+ · curl · Logstash 8.x · Elasticsearch 8.x/9.x
 - **Licença:** MIT
-- **Versão:** 1.0 — outubro/2026
+- **Versão:** 1.1 — dezembro/2026
 
 Projeto independente, sem relação oficial com a Tempest. Complementa o módulo de credenciais vazadas deste repositório (`resonant-elastic-drp/`): são integrações **apartadas**, com coletor, pipeline, data stream e API key próprios.
 
@@ -19,6 +19,7 @@ Projeto independente, sem relação oficial com a Tempest. Complementa o módulo
   - [2.3 Filtro de tipo e tradução de códigos](#23-filtro-de-tipo-e-tradução-de-códigos)
   - [2.4 digital_assets e indicadores](#24-digital_assets-e-indicadores)
   - [2.5 Segurança](#25-segurança)
+  - [2.6 VIP Monitoring](#26-vip-monitoring)
 - [3. API Resonant](#3-api-resonant)
 - [4. Modelo de dados](#4-modelo-de-dados)
 - [5. Instalação](#5-instalação)
@@ -28,6 +29,8 @@ Projeto independente, sem relação oficial com a Tempest. Complementa o módulo
   - [5.4 Agendamento](#54-agendamento)
 - [6. Validação e consultas](#6-validação-e-consultas)
   - [6.1 Regra de detecção sugerida](#61-regra-de-detecção-sugerida)
+  - [6.2 Regra: alerta envolvendo colaborador VIP](#62-regra-alerta-envolvendo-colaborador-vip)
+  - [6.3 Host de contingência](#63-host-de-contingência)
 - [7. Solução de problemas](#7-solução-de-problemas)
 
 ## 1. Visão geral
@@ -63,6 +66,7 @@ resonant-drp-threat/
 │   ├── 01-component-template-mappings.json  # mappings explícitos (flattened, long + *_name)
 │   ├── 02-index-template.json               # data stream + herança de logs@settings
 │   ├── 03-api-key-role.json                 # privilégio mínimo de escrita
+│   ├── 04-detection-rule-vip.ndjson         # regra [CTI] colaborador VIP (import no Security)
 │   └── queries-esql.md                      # consultas e regra de detecção (ES|QL)
 ├── deploy/resonant-threat-collector.cron    # agendamento + limpeza do spool
 └── docs/Runbook_Resonant_DRP_Threat.docx    # este documento em Word
@@ -99,6 +103,14 @@ O endpoint `/findings/search` **ignora o `limit` solicitado** (devolve 10 itens 
 - Chaves com aparência de segredo (pass, token, cookie, cpf, cnpj…) são removidas recursivamente de `digital_assets`.
 - API key do Elastic dedicada, com privilégio mínimo (`auto_configure` + `create_doc`) restrito ao data stream, armazenada no keystore do Logstash — nunca em texto no `.conf`.
 - Evite filtrar por marca: findings de terceiros (marca vazia, ex. vazamentos em sites de extorsão) são relevantes para risco de supply chain.
+
+### 2.6 VIP Monitoring
+
+A API **não** expõe a tag VIP da console em campo próprio. A única marca é o prefixo `[VIP monitoring]` no título do finding, que aparece em tipos diferentes (Leaked Credential, Exposed Data etc.). Com `INCLUDE_VIP=1`, o coletor inclui esses findings de qualquer tipo, além do `INCLUDE_TYPES`, e grava `resonant.finding.vip` (`true`/`false`). A comparação é feita no início do título (`[VIP`), para não confundir com domínios `.vip` presentes nos ativos.
+
+> [!NOTE]
+> **Histórico**
+> Findings VIP indexados antes de ativar o `INCLUDE_VIP` não ganham o campo `vip` (a dedup por `event.hash` não regrava). Regras e consultas usam o título, que cobre todo o histórico.
 
 ## 3. API Resonant
 
@@ -151,30 +163,76 @@ PUT _component_template/resonant-drp-threat-mappings
       "properties": {
         "resonant": {
           "properties": {
-            "brand":    { "type": "keyword" },
-            "source":   { "type": "keyword" },
-            "assignee": { "type": "keyword" },
+            "brand": {
+              "type": "keyword"
+            },
+            "source": {
+              "type": "keyword"
+            },
+            "assignee": {
+              "type": "keyword"
+            },
             "finding": {
               "properties": {
-                "uuid":           { "type": "keyword" },
-                "key":            { "type": "keyword" },
-                "title":          { "type": "keyword", "ignore_above": 1024,
-                                    "fields": { "text": { "type": "match_only_text" } } },
-                "published_at":   { "type": "date" },
-                "state_hash":     { "type": "keyword" },
-                "status":         { "type": "long" },
-                "status_name":    { "type": "keyword" },
-                "priority":       { "type": "long" },
-                "priority_name":  { "type": "keyword" },
-                "type":           { "type": "long" },
-                "type_name":      { "type": "keyword" },
-                "digital_assets": { "type": "flattened", "ignore_above": 2048 },
+                "uuid": {
+                  "type": "keyword"
+                },
+                "key": {
+                  "type": "keyword"
+                },
+                "title": {
+                  "type": "keyword",
+                  "ignore_above": 1024,
+                  "fields": {
+                    "text": {
+                      "type": "match_only_text"
+                    }
+                  }
+                },
+                "published_at": {
+                  "type": "date"
+                },
+                "state_hash": {
+                  "type": "keyword"
+                },
+                "status": {
+                  "type": "long"
+                },
+                "status_name": {
+                  "type": "keyword"
+                },
+                "priority": {
+                  "type": "long"
+                },
+                "priority_name": {
+                  "type": "keyword"
+                },
+                "type": {
+                  "type": "long"
+                },
+                "type_name": {
+                  "type": "keyword"
+                },
+                "digital_assets": {
+                  "type": "flattened",
+                  "ignore_above": 2048
+                },
                 "indicators": {
                   "properties": {
-                    "urls":    { "type": "keyword", "ignore_above": 2048 },
-                    "domains": { "type": "keyword" },
-                    "ips":     { "type": "ip" }
+                    "urls": {
+                      "type": "keyword",
+                      "ignore_above": 2048
+                    },
+                    "domains": {
+                      "type": "keyword"
+                    },
+                    "ips": {
+                      "type": "ip"
+                    }
                   }
+                },
+                "vip": {
+                  "type": "boolean"
                 }
               }
             }
@@ -183,7 +241,9 @@ PUT _component_template/resonant-drp-threat-mappings
       }
     }
   },
-  "_meta": { "description": "Tempest Resonant DRP Threat (findings)" }
+  "_meta": {
+    "description": "Tempest Resonant DRP Threat (findings)"
+  }
 }
 ```
 
@@ -249,7 +309,7 @@ umask 077; printf '%s' 'SEU_TOKEN_RESONANT' > "$BASE_DIR/token"; chmod 600 "$BAS
 RESONANT_TOKEN_FILE=$BASE_DIR/token python3 $BASE_DIR/resonant_threat_collector.py --discover
 
 # primeira coleta
-RESONANT_TOKEN_FILE=$BASE_DIR/token SPOOL=$BASE_DIR/spool_threat INCLUDE_TYPES=6 python3 $BASE_DIR/resonant_threat_collector.py
+RESONANT_TOKEN_FILE=$BASE_DIR/token SPOOL=$BASE_DIR/spool_threat INCLUDE_TYPES=6 INCLUDE_VIP=1 python3 $BASE_DIR/resonant_threat_collector.py
 ```
 
 | Variável | Padrão | Descrição |
@@ -257,6 +317,7 @@ RESONANT_TOKEN_FILE=$BASE_DIR/token SPOOL=$BASE_DIR/spool_threat INCLUDE_TYPES=6
 | `RESONANT_TOKEN_FILE` | — | Arquivo do token (permissão 600 obrigatória) |
 | `SPOOL` | `/var/spool/resonant_threat` | Diretório de saída do NDJSON |
 | `INCLUDE_TYPES` | vazio (todos) | Allowlist de tipos (código ou rótulo) |
+| `INCLUDE_VIP` | vazio (desligado) | `1` inclui findings `[VIP monitoring]` de qualquer tipo |
 | `EXCLUDE_TYPES` | vazio | Denylist aplicada após a allowlist |
 | `BRAND` | vazio | Filtro por marca (evite; descarta terceiros) |
 | `CACERT` | `/etc/pki/tls/certs/ca-bundle.crt` | Bundle de CAs |
@@ -333,8 +394,8 @@ output {
 
 ```bash
 # /etc/cron.d/resonant-threat-collector
-# Coleta a cada 30 minutos (flock evita execucoes sobrepostas). Ajuste caminhos e INCLUDE_TYPES.
-*/30 * * * * root flock -n /tmp/resonant_threat.lock env RESONANT_TOKEN_FILE=<BASE_DIR>/token SPOOL=<BASE_DIR>/spool_threat INCLUDE_TYPES=6 /usr/bin/python3 <BASE_DIR>/resonant_threat_collector.py >> <LOG_DIR>/resonant_threat_collector.log 2>&1
+# Coleta a cada 30 minutos (flock evita execucoes sobrepostas). Ajuste caminhos, INCLUDE_TYPES e INCLUDE_VIP.
+*/30 * * * * root flock -n /tmp/resonant_threat.lock env RESONANT_TOKEN_FILE=<BASE_DIR>/token SPOOL=<BASE_DIR>/spool_threat INCLUDE_TYPES=6 INCLUDE_VIP=1 /usr/bin/python3 <BASE_DIR>/resonant_threat_collector.py >> <LOG_DIR>/resonant_threat_collector.log 2>&1
 
 # Limpeza do spool: NDJSON com mais de 7 dias
 15 3 * * * root find <BASE_DIR>/spool_threat -name 'resonant_threat_*.ndjson' -mtime +7 -delete
@@ -387,6 +448,32 @@ FROM logs-resonant_drp_threat-* METADATA _id, _index, _version
 - `severity_mapping` em `resonant.finding.priority_name` (ex. `Medium` → medium, `High` → high, `Critical` → critical).
 - O filtro em `published_at` evita alertas na carga histórica inicial.
 
+### 6.2 Regra: alerta envolvendo colaborador VIP
+
+Pronta para import em **Security → Rules → Import rules**: `elastic/04-detection-rule-vip.ndjson` (vem desabilitada). Dispara para ameaças VIP não finalizadas quando são publicadas ou mudam de estado.
+
+```esql
+FROM logs-resonant_drp_threat-* METADATA _id, _index, _version
+| WHERE resonant.finding.title LIKE "*VIP monitoring*"
+    AND COALESCE(resonant.finding.status_name, "") != "Finished"
+| EVAL vip = TRUE,
+       dias_desde_publicacao = DATE_DIFF("day", resonant.finding.published_at, NOW())
+| KEEP @timestamp, _id, _index, _version,
+       resonant.finding.key, resonant.finding.uuid, resonant.finding.title,
+       resonant.finding.type_name, resonant.finding.priority_name, resonant.finding.status_name,
+       resonant.finding.published_at, resonant.source, resonant.brand, resonant.assignee,
+       resonant.finding.indicators.urls, url.original, vip, dias_desde_publicacao
+```
+
+- Schedule 30 min, look-back 5 min; supressão por `resonant.finding.uuid` por `720h` (a API de import só aceita `s`, `m` ou `h`).
+- Severidade padrão `high`/73 com override por `priority_name` (Critical, High, Medium, Low).
+- MITRE: T1589.001, T1589.002, T1589.003, T1593, T1078.
+- Confirme o rótulo exato do status finalizado no seu tenant antes de habilitar (`STATS COUNT(*) BY resonant.finding.status_name`).
+
+### 6.3 Host de contingência
+
+Para redundância, replique coletor, token, `.conf` e entradas do `pipelines.yml` num segundo host Logstash **sem cron** (standby). No failover, ative o cron no standby e desative no primário. Rodar nos dois não duplica documentos (dedup por `event.hash`), mas dobra as chamadas à API. O keystore não exporta valores: crie uma API key própria para o standby.
+
 ## 7. Solução de problemas
 
 | Sintoma | Causa | Ação |
@@ -398,3 +485,5 @@ FROM logs-resonant_drp_threat-* METADATA _id, _index, _version
 | `PKIX path building failed` / curl 60 | CA não encontrada | Ajustar `CACERT` |
 | `403` / `security_exception` | API key sem escopo no data stream | Revisar `role_descriptors` |
 | Discover vazio | Time picker curto | Ampliar período; filtrar por `published_at` |
+| Keystore: `UnsupportedClassVersionError` | Java antigo do sistema | `export LS_JAVA_HOME=<JDK 17/21>` antes do `logstash-keystore` |
+| Import da regra: `duration.unit` | Unidade `d` não aceita | Usar `h` (30 dias = `720h`) |

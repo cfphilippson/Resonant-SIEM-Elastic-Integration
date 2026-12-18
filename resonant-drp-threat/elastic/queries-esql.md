@@ -1,4 +1,4 @@
-# Consultas e regra de detecção (ES|QL)
+# Consultas e regras de detecção (ES|QL)
 
 
 ```bash
@@ -41,4 +41,30 @@ FROM logs-resonant_drp_threat-* METADATA _id, _index, _version
 - Supressão por `resonant.finding.uuid` por 30 dias: mudanças de estado logo após a publicação não realertam.
 - `severity_mapping` em `resonant.finding.priority_name` (ex. `Medium` → medium, `High` → high, `Critical` → critical).
 - O filtro em `published_at` evita alertas na carga histórica inicial.
+
+### 6.2 Regra: alerta envolvendo colaborador VIP
+
+Pronta para import em **Security → Rules → Import rules**: `elastic/04-detection-rule-vip.ndjson` (vem desabilitada). Dispara para ameaças VIP não finalizadas quando são publicadas ou mudam de estado.
+
+```esql
+FROM logs-resonant_drp_threat-* METADATA _id, _index, _version
+| WHERE resonant.finding.title LIKE "*VIP monitoring*"
+    AND COALESCE(resonant.finding.status_name, "") != "Finished"
+| EVAL vip = TRUE,
+       dias_desde_publicacao = DATE_DIFF("day", resonant.finding.published_at, NOW())
+| KEEP @timestamp, _id, _index, _version,
+       resonant.finding.key, resonant.finding.uuid, resonant.finding.title,
+       resonant.finding.type_name, resonant.finding.priority_name, resonant.finding.status_name,
+       resonant.finding.published_at, resonant.source, resonant.brand, resonant.assignee,
+       resonant.finding.indicators.urls, url.original, vip, dias_desde_publicacao
+```
+
+- Schedule 30 min, look-back 5 min; supressão por `resonant.finding.uuid` por `720h` (a API de import só aceita `s`, `m` ou `h`).
+- Severidade padrão `high`/73 com override por `priority_name` (Critical, High, Medium, Low).
+- MITRE: T1589.001, T1589.002, T1589.003, T1593, T1078.
+- Confirme o rótulo exato do status finalizado no seu tenant antes de habilitar (`STATS COUNT(*) BY resonant.finding.status_name`).
+
+### 6.3 Host de contingência
+
+Para redundância, replique coletor, token, `.conf` e entradas do `pipelines.yml` num segundo host Logstash **sem cron** (standby). No failover, ative o cron no standby e desative no primário. Rodar nos dois não duplica documentos (dedup por `event.hash`), mas dobra as chamadas à API. O keystore não exporta valores: crie uma API key própria para o standby.
 

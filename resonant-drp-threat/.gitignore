@@ -3,3 +3,5 @@ token
 *.ndjson.part
 sincedb_*
 spool_threat/
+!elastic/*.ndjson
+__pycache__/

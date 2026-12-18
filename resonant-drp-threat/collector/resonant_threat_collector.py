@@ -20,7 +20,7 @@ Python 3.6+, curl. Somente leitura na API.
 
 Uso:
   RESONANT_TOKEN_FILE=/caminho/token SPOOL=/caminho/spool_threat \
-    [INCLUDE_TYPES='6'] [EXCLUDE_TYPES='12'] [BRAND=MINHAMARCA] \
+    [INCLUDE_TYPES='6'] [EXCLUDE_TYPES='12'] [INCLUDE_VIP=1] [BRAND=MINHAMARCA] \
     python3 resonant_threat_collector.py [--discover]
 
   --discover  imprime catalogos (status/prioridade/tipo), distribuicao por tipo e a
@@ -44,6 +44,10 @@ SPOOL = os.environ.get("SPOOL", "/var/spool/resonant_threat")
 BRAND = os.environ.get("BRAND", "").strip().lower()
 EXCLUDE_TYPES = {t.strip().lower() for t in os.environ.get("EXCLUDE_TYPES", "").split(",") if t.strip()}
 INCLUDE_TYPES = {t.strip().lower() for t in os.environ.get("INCLUDE_TYPES", "").split(",") if t.strip()}
+# INCLUDE_VIP=1: inclui findings de VIP monitoring (titulo "[VIP ...]") de QUALQUER tipo,
+# alem dos tipos do INCLUDE_TYPES. A API nao expoe a tag VIP em campo proprio.
+INCLUDE_VIP = os.environ.get("INCLUDE_VIP", "").strip().lower() in ("1", "true", "yes", "sim")
+RE_VIP = re.compile(r"^\s*\[\s*VIP\b", re.I)
 PAGE_LIMIT = int(os.environ.get("PAGE_LIMIT", "100"))
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "1000"))
 REQ_MAX_TIME = int(os.environ.get("REQ_MAX_TIME", "120"))
@@ -251,7 +255,13 @@ def as_int(v):
         return None
 
 
+def is_vip(f):
+    return bool(RE_VIP.match(f.get("title") or ""))
+
+
 def type_excluded(f, cats):
+    if INCLUDE_VIP and is_vip(f):
+        return False
     """INCLUDE_TYPES (allowlist) tem precedencia; depois EXCLUDE_TYPES. Aceita codigo ou rotulo."""
     code = f.get("type")
     keys = {str(code).lower(), cats["type"].get(str(code), "").lower()} - {""}
@@ -279,7 +289,7 @@ def normalize(f, cats):
     urls, domains, ips = extract_iocs(assets)
 
     finding = {"uuid": uuid, "key": as_str(f.get("key")), "title": as_str(f.get("title")),
-               "published_at": f.get("published_at") or None, "state_hash": fp}
+               "published_at": f.get("published_at") or None, "state_hash": fp, "vip": is_vip(f)}
     for fld in ("status", "priority", "type"):
         raw = f.get(fld)
         code = as_int(raw)
